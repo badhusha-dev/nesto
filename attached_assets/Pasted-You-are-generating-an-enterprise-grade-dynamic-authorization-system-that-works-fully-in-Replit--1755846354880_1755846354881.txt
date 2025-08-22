@@ -1,0 +1,301 @@
+You are generating an enterprise-grade, dynamic authorization system that works fully in Replit.
+
+Project Name: Nesto AuthZ (Replit)
+Goal: Implement advanced, dynamic, multi-tenant RBAC + ABAC with policy hot-reload, JWT, and end-to-end examples using Node.js + TypeScript + Express + PostgreSQL. Provide production-ready starter code with tests and docs.
+
+==================================================
+Stack & Constraints (Replit-friendly)
+==================================================
+- Runtime: Node.js 20, TypeScript
+- Web: Express
+- Auth: JWT (RS256) with rotating keys (PEM files)
+- ORM: Prisma (PostgreSQL)
+- Policy Engine: json-logic-js for ABAC + custom RBAC resolver
+- Validation: zod
+- Docs: Swagger (swagger-ui-express + OpenAPI 3)
+- Testing: Vitest + Supertest
+- Tooling: pnpm workspaces, eslint, prettier
+- Optional cache: in-memory LRU with TTL (no Redis required in Replit)
+- Real-time: Server-Sent Events (SSE) to broadcast policy version updates (hot reload)
+
+==================================================
+Monorepo Structure
+==================================================
+/package.json (pnpm workspaces)
+/pnpm-workspace.yaml
+/packages
+  /shared      (types, DTOs, JWT utils, error helpers)
+  /authz-core  (RBAC+ABAC engine, policy client, SQL filter builder)
+/apps
+  /auth-service       (login, refresh, jwks, user/role admin)
+  /policy-service     (roles, permissions, policies, hot-reload broadcast via SSE)
+  /api-gateway        (Express reverse proxy, JWT verification, tenant enforcement)
+  /order-service      (sample protected resource service with endpoint + data-level auth)
+  /admin-ui (optional minimal React Vite scaffold to manage roles/policies; generate scaffold)
+
+Root scripts:
+- dev: concurrently run all services with nodemon + ts-node
+- build: tsc -b
+- test: vitest run
+
+==================================================
+Data Model (Prisma)
+==================================================
+Create Prisma schema with migrations for PostgreSQL:
+
+model Tenant {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  createdAt   DateTime @default(now())
+  users       User[]
+  roles       Role[]
+  policies    Policy[]
+}
+
+model User {
+  id          String   @id @default(cuid())
+  username    String   @unique
+  email       String   @unique
+  passwordHash String
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  userType    String   // "TENANT_ADMIN" | "VENDOR" | "RIDER" | "CUSTOMER" | "SUPPORT"
+  vendorId    String?  // optional attribute for ABAC
+  status      String   // "ACTIVE" | "LOCKED"
+  roles       UserRole[]
+  createdAt   DateTime @default(now())
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  isSystem    Boolean  @default(false)
+  parentRoleId String?
+  parent      Role?    @relation("RoleHierarchy", fields: [parentRoleId], references: [id])
+  children    Role[]   @relation("RoleHierarchy")
+  rolePerms   RolePermission[]
+  userRoles   UserRole[]
+  @@unique([tenantId, name])
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  key         String   @unique // e.g., "ORDER.READ"
+  description String?
+  rolePerms   RolePermission[]
+}
+
+model RolePermission {
+  roleId        String
+  permissionId  String
+  // Optional ABAC constraint at role-permission edge:
+  constraintJson Json?
+  role          Role       @relation(fields: [roleId], references: [id])
+  permission    Permission @relation(fields: [permissionId], references: [id])
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  userId    String
+  roleId    String
+  tenantId  String
+  // ABAC scopes attached to user-role assignment:
+  scopeJson Json?   // e.g., {"outletIds":[1,2], "regions":["north"]}
+  user      User    @relation(fields: [userId], references: [id])
+  role      Role    @relation(fields: [roleId], references: [id])
+  tenant    Tenant  @relation(fields: [tenantId], references: [id])
+  @@id([userId, roleId, tenantId])
+}
+
+model Policy {
+  id           String   @id @default(cuid())
+  name         String
+  type         String   // "ALLOW" | "DENY"
+  predicateJson Json    // JSON-Logic document
+  priority     Int
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  @@index([tenantId, priority])
+}
+
+model Order {
+  id              String   @id @default(cuid())
+  tenantId        String
+  vendorId        String
+  customerId      String
+  assignedRiderId String?
+  status          String   // "PLACED" | "PREPARING" | "ON_THE_WAY" | "DELIVERED" | "CANCELLED"
+  total           Decimal  @db.Decimal(10,2)
+  createdAt       DateTime @default(now())
+}
+
+==================================================
+Seed Data
+==================================================
+- Tenants: "demo"
+- Permissions: ORDER.READ, ORDER.CREATE, ORDER.UPDATE_STATUS, ORDER.DELETE, USER.MANAGE, POLICY.MANAGE
+- Roles: TENANT_ADMIN, VENDOR_ADMIN, VENDOR_STAFF, RIDER, CUSTOMER, SUPPORT
+- Attach role-permissions with some constraintJson examples:
+  - VENDOR_* -> ORDER.READ with {"==":[{"var":"resource.vendorId"},{"var":"principal.vendorId"}]}
+  - RIDER -> ORDER.UPDATE_STATUS only when {"==":[{"var":"resource.assignedRiderId"},{"var":"principal.userId"}]}
+  - CUSTOMER -> ORDER.READ where {"==":[{"var":"resource.customerId"},{"var":"principal.userId"}]}
+  - DENY DELETE unless TENANT_ADMIN (policy)
+- Users: tenant admin, vendor admin (vendorId="V1"), vendor staff (V1), rider, two customers
+
+==================================================
+JWT & Keys (auth-service)
+==================================================
+- Generate RS256 keypair (persist PEM in /apps/auth-service/keys)
+- Access token (15m), refresh token (7d); store revoked jti in DB table or in-memory map
+- Claims: sub, tenantId, roles[], vendorId?, userType, scopes[], policyVersion (string hash), iat, exp, jti
+- Endpoints:
+  POST /auth/login        -> returns access + refresh
+  POST /auth/refresh      -> rotate refresh
+  POST /auth/logout       -> revoke refresh by jti
+  GET  /.well-known/jwks.json
+  Admin:
+  POST /auth/users        -> create user (TENANT_ADMIN only)
+  POST /auth/users/:id/roles -> assign roles with scopeJson
+
+==================================================
+Policy Service (policy-service)
+==================================================
+Endpoints (secured by POLICY.MANAGE):
+- GET /roles, POST /roles
+- GET /permissions, POST /permissions
+- POST /roles/:id/permissions (body: {permissionKey, constraintJson?})
+- POST /users/:id/roles (body: {roleId, scopeJson?})
+- GET/POST /policies   (ALLOW/DENY with JSON-Logic)
+- POST /policies/publish -> increments version + broadcasts via SSE
+- GET /policy/version   -> current version string/hash
+- GET /effective/permissions?userId=...&tenantId=... -> flattened RBAC graph + ABAC summary
+
+Hot reload:
+- SSE endpoint: GET /events/policy-updates  (emits {tenantId, policyVersion} messages)
+- All services maintain an in-memory cache keyed by {tenantId} with TTL; on message, invalidate that tenant.
+
+==================================================
+Gateway (api-gateway)
+==================================================
+- Express reverse proxy with http-proxy-middleware
+- Validate JWT (RS256 via JWKS from auth-service)
+- Enforce tenant header X-Tenant-Id; mismatch -> 403
+- Forward Authorization & tenant headers
+- Basic route map: /orders/** -> order-service, /policy/** -> policy-service, /auth/** -> auth-service
+
+==================================================
+Authorization Core Library (packages/authz-core)
+==================================================
+Export:
+- buildPrincipal(req): extracts userId, tenantId, roles[], vendorId, scopes[]
+- PermissionResolver: computes effective permissions from roles, role-permissions, user-role scopes
+- PolicyClient: fetch policy version + policies (cached); subscribe to SSE
+- PolicyEnforcer:
+  - allow({principal, resource, permissionKey}) => boolean
+  - Steps:
+    1) RBAC: check permissionKey in effective permissions
+    2) Edge constraints: json-logic-js evaluate constraintJson with context {principal, resource}
+    3) Global ABAC policies: evaluate ordered by priority; DENY beats ALLOW; disabled ignored
+- SqlFilterBuilder:
+  - buildWhereForList({principal, resourceType}) returns a Prisma "where" to enforce ABAC on list queries
+- Express helpers:
+  - requirePermission(permissionKey)
+  - requirePolicy(policyName) // optional if you name a policy
+  - withResource(loader) -> loads resource by :id param and attaches to req.resource
+  - hasPerm(permissionKey) usable inside route handlers
+- Types + Zod schemas for safety
+
+==================================================
+Order Service (order-service)
+==================================================
+- Routes:
+  GET   /orders                        -> require ORDER.READ; list filtered via SqlFilterBuilder using principal
+  GET   /orders/:id                    -> require ORDER.READ + ABAC on specific order
+  POST  /orders                        -> require ORDER.CREATE (customer/vendor/admin)
+  PATCH /orders/:id/status             -> require ORDER.UPDATE_STATUS (+ ABAC for rider/vendor/admin)
+  DELETE /orders/:id                   -> require ORDER.DELETE (TENANT_ADMIN only)
+- Implement with Prisma and @authz-core middlewares:
+  Example:
+    router.get('/:id',
+      requirePermission('ORDER.READ'),
+      withResource(loadOrderById),
+      (req,res)=> {
+        if(!policyEnforcer.allow({principal:req.principal, resource:req.resource, permissionKey:'ORDER.READ'})) return res.sendStatus(403);
+        res.json(toDTO(req.resource));
+      }
+    )
+- Ensure list endpoint automatically applies ABAC:
+  const where = sqlFilterBuilder.buildWhereForList({principal: req.principal, resourceType:'ORDER'})
+  const items = await prisma.order.findMany({ where, take, skip, orderBy })
+
+==================================================
+Admin UI (optional scaffold)
+==================================================
+- Vite + React + TypeScript + shadcn/ui + react-hook-form + monaco editor for JSON policies
+- Pages:
+  - Roles & Permissions: assign, add constraintJson
+  - Users & Role Assignment (with scopeJson editor)
+  - Policies: create/edit with JSON-Logic + live "Test Policy" playground
+  - Publish Policies: button -> calls /policies/publish
+  - Effective Permissions viewer: input user -> show resolved matrix
+
+==================================================
+Testing
+==================================================
+- Vitest + Supertest across services
+- Cases:
+  - Customer reads own order -> allowed; others -> denied
+  - Rider can update status only for assigned orders
+  - Vendor staff can list only vendor’s orders
+  - Tenant admin can delete any order; non-admin -> denied
+  - Policy hot-reload: change policy -> publish -> SSE invalidates -> new decision applies
+
+==================================================
+Security & Utils
+==================================================
+- Password hashing: bcrypt
+- Input validation: zod on all POST/PATCH bodies
+- Error handling: centralized error middleware with Problem Details (RFC 7807-like)
+- OpenAPI: Swagger docs served at /docs for each service
+- CORS: enabled for local admin-ui
+- Rate limiting: express-rate-limit on auth endpoints
+
+==================================================
+Developer Experience
+==================================================
+- Scripts:
+  - "dev": concurrently start all apps with ts-node-dev (watch)
+  - "build": tsc -b
+  - "migrate": prisma migrate deploy
+  - "seed": ts-node scripts/seed.ts
+  - "test": vitest run
+- .env.example at root and per service:
+  - DATABASE_URL=postgresql://user:pass@localhost:5432/nesto_authz
+  - JWT_PRIVATE_KEY_PATH=./keys/private.pem
+  - JWT_PUBLIC_KEY_PATH=./keys/public.pem
+  - POLICY_SSE_URL=http://localhost:4002/events/policy-updates
+  - GATEWAY_TARGETS={"order":"http://localhost:4003","policy":"http://localhost:4002","auth":"http://localhost:4001"}
+- README with:
+  - pnpm install
+  - npx prisma generate && pnpm migrate && pnpm seed
+  - pnpm dev
+  - Default credentials for seed users
+
+==================================================
+Deliverables
+==================================================
+1) Complete monorepo with the above structure and TypeScript source code
+2) Prisma schema + migrations + seed script
+3) Auth (JWT RS256), JWKS endpoint, refresh/rotate & revoke
+4) Policy service with JSON-Logic policies, role-permission constraints, SSE hot-reload
+5) Gateway with JWT verification + tenant enforcement
+6) Order service showing endpoint-level AND data-level ABAC
+7) Admin UI scaffold (optional) for managing roles/policies
+8) Swagger docs and comprehensive tests
+
+Generate all code now.
