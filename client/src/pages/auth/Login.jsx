@@ -76,9 +76,11 @@ const Login = () => {
         {/* Logo */}
         <div className="text-center">
           <div className="flex items-center justify-center space-x-2 mb-4">
-            <div className="w-10 h-10 bg-coral-500 rounded-lg flex items-center justify-center">
-              <Home className="text-white w-5 h-5" />
-            </div>
+            <img 
+              src="/src/assets/nesto-logo.png" 
+              alt="Nesto Logo" 
+              className="w-10 h-10"
+            />
             <span className="text-2xl font-bold text-gray-900">Nesto</span>
           </div>
           <h1 className="text-xl font-semibold text-gray-900">Welcome back</h1>

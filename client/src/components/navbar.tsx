@@ -36,9 +36,11 @@ export default function Navbar() {
         <div className="flex justify-between items-center h-16">
           {/* Logo */}
           <Link href="/" className="flex items-center space-x-2" data-testid="link-home">
-            <div className="w-8 h-8 bg-coral-500 rounded-lg flex items-center justify-center">
-              <Home className="text-white w-4 h-4" />
-            </div>
+            <img 
+              src="/src/assets/nesto-logo.png" 
+              alt="Nesto Logo" 
+              className="w-8 h-8"
+            />
             <span className="text-xl font-bold text-gray-900">Nesto</span>
           </Link>
 
