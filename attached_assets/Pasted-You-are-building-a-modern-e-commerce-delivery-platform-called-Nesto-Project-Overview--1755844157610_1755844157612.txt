@@ -1,0 +1,89 @@
+You are building a modern e-commerce & delivery platform called **Nesto**.
+
+📌 Project Overview:
+Nesto is an e-commerce and delivery platform that connects restaurants, shops, and local businesses with customers in both rural and urban areas.  
+Mission: “Everything at your nest.”
+
+---
+
+🎯 Features to Implement:
+👥 For Customers
+- Free Users: Pay delivery fee + item cost
+- Standard Subscription: 25 free deliveries/month
+- Premium Subscription: Unlimited free deliveries
+- Multi-category shopping (Food, Groceries, Snacks, Essentials)
+- Support for both village and city customers
+
+🍴 For Vendors (Restaurants / Shops)
+- 5–10% commission per order
+- Premium listing & promotions
+- Analytics dashboard (sales, top customers, best items)
+- Supply chain discounts for raw materials
+- Option for exclusive deals for Nesto users
+
+💼 For Platform (Business Owner)
+- Revenue from delivery fees (non-subscribers)
+- Subscription tiers (Standard, Premium, Family, Student)
+- Vendor commissions (5–10%)
+- Paid promotions & ads
+- Cross-selling groceries & essentials
+- Corporate & event catering orders
+
+📊 Revenue Streams
+- Customers: Delivery fees + subscriptions
+- Vendors: Commissions, premium listings, analytics
+- Partnerships: Supplier partnerships, cashback offers
+
+🌟 Why Nesto?
+- One-stop app for food + groceries + services
+- Affordable subscriptions for customers
+- Vendor growth partner with ads, insights, supply chain
+- Works across rural & urban markets
+- Emotional branding: “Everything at your nest”
+
+---
+
+🚀 Future Roadmap (keep extendable)
+- AI-driven recommendations
+- Loyalty rewards & gamification
+- Multi-language support
+- Integration with ride-hailing & parcel delivery
+- Expansion into non-food services
+
+---
+
+🖼️ Branding
+- App Name: **Nesto**
+- Slogan: “Everything at your nest.”
+- Logo: A warm coral nest + home symbol (trust + comfort + convenience)
+
+---
+
+🛠️ Tech Stack
+- Backend: Spring Boot (Microservices)
+- Frontend: React Native (mobile) + ReactJS (web)
+- Database: MySQL or PostgreSQL
+- Messaging/Event Bus: Apache Kafka or RabbitMQ
+- Cloud & Deployment: Docker + Kubernetes
+- Payment Gateway: Stripe / Razorpay / PayPal
+- Analytics: Custom dashboard (Spring Boot + React)
+
+---
+
+✅ Task for Replit AI:
+1. Scaffold a **full-stack project** with the above features and stack.
+2. Generate:
+   - Spring Boot microservices (auth, customer, vendor, order, subscription, payment, analytics).
+   - React Native mobile app (customer-facing).
+   - ReactJS web dashboard (vendor + admin).
+3. Implement basic models/entities (User, Vendor, Product, Order, Subscription, Payment).
+4. Create API Gateway + JWT authentication setup.
+5. Add Docker support for each service.
+6. Setup Kafka/RabbitMQ communication for order & payment events.
+7. Generate placeholder UIs for:
+   - Customer app (browse items, cart, checkout, subscription plan)
+   - Vendor dashboard (analytics, promotions, supply chain deals)
+   - Admin dashboard (revenue insights, ads management)
+8. Make it modular and ready for feature extensions.
+
+Final Goal: A complete **startup-ready app structure** for Nesto 🚀
