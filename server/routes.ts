@@ -4,10 +4,18 @@ import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import { insertVendorSchema, insertProductSchema, insertCartItemSchema, insertOrderSchema, type InsertOrderItem, type Order } from "@shared/schema";
 import { z } from "zod";
+import authRoutes from "./authRoutes";
+import userManagerRoutes from "./userManagerRoutes";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
   await setupAuth(app);
+
+  // JWT Authentication routes
+  app.use('/api/auth', authRoutes);
+  
+  // User Manager routes
+  app.use('/api/user-manager', userManagerRoutes);
 
   // Auth routes
   app.get('/api/auth/user', isAuthenticated, async (req: any, res) => {
@@ -251,7 +259,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Calculate totals
       let subtotal = 0;
-      const orderItems: Omit<InsertOrderItem, 'orderId'>[] = [];
+      const orderItemsData: Omit<InsertOrderItem, 'orderId'>[] = [];
       
       for (const item of items) {
         const product = await storage.getProduct(item.productId);
@@ -262,7 +270,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const itemTotal = parseFloat(product.price) * item.quantity;
         subtotal += itemTotal;
         
-        orderItems.push({
+        orderItemsData.push({
           productId: item.productId,
           quantity: item.quantity,
           price: product.price,
@@ -298,7 +306,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         specialInstructions,
       });
       
-      const order = await storage.createOrder(orderData, orderItems);
+      const order = await storage.createOrder(orderData, orderItemsData);
       
       // Clear cart after successful order
       await storage.clearCart(userId);

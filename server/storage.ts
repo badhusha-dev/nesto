@@ -5,6 +5,11 @@ import {
   orders,
   orderItems,
   cartItems,
+  roles,
+  permissions,
+  rolePermissions,
+  staff,
+  revokedTokens,
   type User,
   type UpsertUser,
   type InsertVendor,
@@ -17,6 +22,17 @@ import {
   type OrderItem,
   type InsertCartItem,
   type CartItem,
+  type InsertRole,
+  type Role,
+  type InsertPermission,
+  type Permission,
+  type InsertRolePermission,
+  type RolePermission,
+  type InsertStaff,
+  type Staff,
+  type InsertRevokedToken,
+  type RevokedToken,
+  type UserWithPermissions,
 } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc, and, sql, count } from "drizzle-orm";
@@ -75,6 +91,33 @@ export interface IStorage {
     totalUsers: number;
     totalOrders: number;
   }>;
+
+  // Role and Permission operations
+  createRole(role: InsertRole): Promise<Role>;
+  getRoles(): Promise<Role[]>;
+  createPermission(permission: InsertPermission): Promise<Permission>;
+  getPermissions(): Promise<Permission[]>;
+  assignPermissionToRole(rolePermission: InsertRolePermission): Promise<RolePermission>;
+  getUserPermissions(userId: string): Promise<Permission[]>;
+  getUserWithPermissions(userId: string): Promise<UserWithPermissions | undefined>;
+
+  // Staff operations
+  createStaff(staff: InsertStaff): Promise<Staff>;
+  getStaffByVendor(vendorId: string): Promise<(Staff & { user: User; role: Role })[]>;
+  updateStaff(staffId: string, updates: Partial<InsertStaff>): Promise<Staff>;
+  deleteStaff(staffId: string): Promise<void>;
+
+  // JWT Token operations
+  revokeToken(revokedToken: InsertRevokedToken): Promise<RevokedToken>;
+  isTokenRevoked(jti: string): Promise<boolean>;
+  cleanupExpiredTokens(): Promise<void>;
+
+  // User Management operations
+  createUser(user: UpsertUser): Promise<User>;
+  getAllUsers(): Promise<User[]>;
+  updateUser(userId: string, updates: Partial<UpsertUser>): Promise<User>;
+  deleteUser(userId: string): Promise<void>;
+  getUserByEmail(email: string): Promise<User | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -407,6 +450,140 @@ export class DatabaseStorage implements IStorage {
       totalUsers: userCount?.count || 0,
       totalOrders: revenueStats?.totalOrders || 0,
     };
+  }
+
+  // Role and Permission operations
+  async createRole(role: InsertRole): Promise<Role> {
+    const [newRole] = await db.insert(roles).values(role).returning();
+    return newRole;
+  }
+
+  async getRoles(): Promise<Role[]> {
+    return await db.select().from(roles);
+  }
+
+  async createPermission(permission: InsertPermission): Promise<Permission> {
+    const [newPermission] = await db.insert(permissions).values(permission).returning();
+    return newPermission;
+  }
+
+  async getPermissions(): Promise<Permission[]> {
+    return await db.select().from(permissions);
+  }
+
+  async assignPermissionToRole(rolePermission: InsertRolePermission): Promise<RolePermission> {
+    const [assignment] = await db.insert(rolePermissions).values(rolePermission).returning();
+    return assignment;
+  }
+
+  async getUserPermissions(userId: string): Promise<Permission[]> {
+    // For basic users, get permissions through their role
+    const user = await this.getUser(userId);
+    if (!user) return [];
+
+    // Get role-based permissions
+    const roleBasedPermissions = await db
+      .select({ permission: permissions })
+      .from(permissions)
+      .innerJoin(rolePermissions, eq(permissions.id, rolePermissions.permissionId))
+      .innerJoin(roles, eq(rolePermissions.roleId, roles.id))
+      .where(eq(roles.name, user.role));
+
+    return roleBasedPermissions.map(rp => rp.permission);
+  }
+
+  async getUserWithPermissions(userId: string): Promise<UserWithPermissions | undefined> {
+    const user = await this.getUser(userId);
+    if (!user) return undefined;
+
+    const userPermissions = await this.getUserPermissions(userId);
+    return { ...user, permissions: userPermissions };
+  }
+
+  // Staff operations
+  async createStaff(staffData: InsertStaff): Promise<Staff> {
+    const [newStaff] = await db.insert(staff).values(staffData).returning();
+    return newStaff;
+  }
+
+  async getStaffByVendor(vendorId: string): Promise<(Staff & { user: User; role: Role })[]> {
+    return await db
+      .select({
+        id: staff.id,
+        userId: staff.userId,
+        vendorId: staff.vendorId,
+        roleId: staff.roleId,
+        status: staff.status,
+        createdAt: staff.createdAt,
+        updatedAt: staff.updatedAt,
+        user: users,
+        role: roles,
+      })
+      .from(staff)
+      .innerJoin(users, eq(staff.userId, users.id))
+      .innerJoin(roles, eq(staff.roleId, roles.id))
+      .where(eq(staff.vendorId, vendorId));
+  }
+
+  async updateStaff(staffId: string, updates: Partial<InsertStaff>): Promise<Staff> {
+    const [updatedStaff] = await db
+      .update(staff)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(staff.id, staffId))
+      .returning();
+    return updatedStaff;
+  }
+
+  async deleteStaff(staffId: string): Promise<void> {
+    await db.update(staff).set({ status: 'inactive' }).where(eq(staff.id, staffId));
+  }
+
+  // JWT Token operations
+  async revokeToken(revokedToken: InsertRevokedToken): Promise<RevokedToken> {
+    const [token] = await db.insert(revokedTokens).values(revokedToken).returning();
+    return token;
+  }
+
+  async isTokenRevoked(jti: string): Promise<boolean> {
+    const [token] = await db
+      .select()
+      .from(revokedTokens)
+      .where(eq(revokedTokens.jti, jti));
+    return !!token;
+  }
+
+  async cleanupExpiredTokens(): Promise<void> {
+    await db
+      .delete(revokedTokens)
+      .where(sql`${revokedTokens.expiresAt} < NOW()`);
+  }
+
+  // User Management operations
+  async createUser(userData: UpsertUser): Promise<User> {
+    const [user] = await db.insert(users).values(userData).returning();
+    return user;
+  }
+
+  async getAllUsers(): Promise<User[]> {
+    return await db.select().from(users).where(eq(users.status, 'active'));
+  }
+
+  async updateUser(userId: string, updates: Partial<UpsertUser>): Promise<User> {
+    const [user] = await db
+      .update(users)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    return user;
+  }
+
+  async deleteUser(userId: string): Promise<void> {
+    await db.update(users).set({ status: 'inactive' }).where(eq(users.id, userId));
+  }
+
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.email, email));
+    return user;
   }
 }
 

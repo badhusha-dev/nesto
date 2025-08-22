@@ -27,7 +27,7 @@ export const sessions = pgTable(
 );
 
 // Enums
-export const userRoleEnum = pgEnum('user_role', ['customer', 'vendor', 'admin']);
+export const userRoleEnum = pgEnum('user_role', ['superadmin', 'admin', 'vendor', 'vendorstaff', 'customer', 'deliveryagent']);
 export const subscriptionTierEnum = pgEnum('subscription_tier', ['free', 'standard', 'premium']);
 export const orderStatusEnum = pgEnum('order_status', ['pending', 'confirmed', 'preparing', 'ready', 'delivered', 'cancelled']);
 export const categoryEnum = pgEnum('category', ['food', 'groceries', 'snacks', 'essentials']);
@@ -35,14 +35,19 @@ export const categoryEnum = pgEnum('category', ['food', 'groceries', 'snacks', '
 // User storage table.
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  email: varchar("email").unique(),
+  email: varchar("email").unique().notNull(),
   firstName: varchar("first_name"),
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
+  passwordHash: varchar("password_hash"),
   role: userRoleEnum("role").default('customer').notNull(),
+  vendorId: varchar("vendor_id"),
+  status: varchar("status", { length: 20 }).default('active').notNull(),
   subscriptionTier: subscriptionTierEnum("subscription_tier").default('free').notNull(),
   subscriptionExpiresAt: timestamp("subscription_expires_at"),
   deliveriesUsed: integer("deliveries_used").default(0).notNull(),
+  refreshToken: text("refresh_token"),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -113,6 +118,52 @@ export const cartItems = pgTable("cart_items", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+// Roles table
+export const roles = pgTable("roles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: varchar("name", { length: 50 }).unique().notNull(),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Permissions table
+export const permissions = pgTable("permissions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  action: varchar("action", { length: 50 }).notNull(),
+  resource: varchar("resource", { length: 50 }).notNull(),
+  description: text("description"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Role permissions junction table
+export const rolePermissions = pgTable("role_permissions", {
+  roleId: varchar("role_id").references(() => roles.id).notNull(),
+  permissionId: varchar("permission_id").references(() => permissions.id).notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => ({
+  pk: { name: "role_permissions_pk", columns: [table.roleId, table.permissionId] },
+}));
+
+// Staff table
+export const staff = pgTable("staff", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  vendorId: varchar("vendor_id").references(() => vendors.id).notNull(),
+  roleId: varchar("role_id").references(() => roles.id).notNull(),
+  status: varchar("status", { length: 20 }).default('active').notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Revoked tokens table for JWT blacklist
+export const revokedTokens = pgTable("revoked_tokens", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  jti: varchar("jti", { length: 100 }).unique().notNull(),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  expiresAt: timestamp("expires_at").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   vendor: one(vendors, {
@@ -121,6 +172,50 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   }),
   orders: many(orders),
   cartItems: many(cartItems),
+  staff: many(staff),
+  revokedTokens: many(revokedTokens),
+}));
+
+export const rolesRelations = relations(roles, ({ many }) => ({
+  rolePermissions: many(rolePermissions),
+  staff: many(staff),
+}));
+
+export const permissionsRelations = relations(permissions, ({ many }) => ({
+  rolePermissions: many(rolePermissions),
+}));
+
+export const rolePermissionsRelations = relations(rolePermissions, ({ one }) => ({
+  role: one(roles, {
+    fields: [rolePermissions.roleId],
+    references: [roles.id],
+  }),
+  permission: one(permissions, {
+    fields: [rolePermissions.permissionId],
+    references: [permissions.id],
+  }),
+}));
+
+export const staffRelations = relations(staff, ({ one }) => ({
+  user: one(users, {
+    fields: [staff.userId],
+    references: [users.id],
+  }),
+  vendor: one(vendors, {
+    fields: [staff.vendorId],
+    references: [vendors.id],
+  }),
+  role: one(roles, {
+    fields: [staff.roleId],
+    references: [roles.id],
+  }),
+}));
+
+export const revokedTokensRelations = relations(revokedTokens, ({ one }) => ({
+  user: one(users, {
+    fields: [revokedTokens.userId],
+    references: [users.id],
+  }),
 }));
 
 export const vendorsRelations = relations(vendors, ({ one, many }) => ({
@@ -130,6 +225,7 @@ export const vendorsRelations = relations(vendors, ({ one, many }) => ({
   }),
   products: many(products),
   orders: many(orders),
+  staff: many(staff),
 }));
 
 export const productsRelations = relations(products, ({ one, many }) => ({
@@ -182,6 +278,31 @@ export const insertUserSchema = createInsertSchema(users).omit({
   updatedAt: true,
 });
 
+export const insertRoleSchema = createInsertSchema(roles).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertPermissionSchema = createInsertSchema(permissions).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertRolePermissionSchema = createInsertSchema(rolePermissions).omit({
+  createdAt: true,
+});
+
+export const insertStaffSchema = createInsertSchema(staff).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
+export const insertRevokedTokenSchema = createInsertSchema(revokedTokens).omit({
+  id: true,
+  createdAt: true,
+});
+
 export const insertVendorSchema = createInsertSchema(vendors).omit({
   id: true,
   createdAt: true,
@@ -224,3 +345,31 @@ export type InsertOrderItem = z.infer<typeof insertOrderItemSchema>;
 export type OrderItem = typeof orderItems.$inferSelect;
 export type InsertCartItem = z.infer<typeof insertCartItemSchema>;
 export type CartItem = typeof cartItems.$inferSelect;
+export type InsertRole = z.infer<typeof insertRoleSchema>;
+export type Role = typeof roles.$inferSelect;
+export type InsertPermission = z.infer<typeof insertPermissionSchema>;
+export type Permission = typeof permissions.$inferSelect;
+export type InsertRolePermission = z.infer<typeof insertRolePermissionSchema>;
+export type RolePermission = typeof rolePermissions.$inferSelect;
+export type InsertStaff = z.infer<typeof insertStaffSchema>;
+export type Staff = typeof staff.$inferSelect;
+export type InsertRevokedToken = z.infer<typeof insertRevokedTokenSchema>;
+export type RevokedToken = typeof revokedTokens.$inferSelect;
+
+// Additional types for JWT
+export type UserRole = 'superadmin' | 'admin' | 'vendor' | 'vendorstaff' | 'customer' | 'deliveryagent';
+
+export interface JWTPayload {
+  sub: string; // user id
+  email: string;
+  role: UserRole;
+  vendorId?: string;
+  permissions: string[];
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+export interface UserWithPermissions extends User {
+  permissions: Permission[];
+}

@@ -1,0 +1,62 @@
+I am building **Nesto**, a multi-stakeholder e-commerce and delivery platform.  
+I need a **User Manager system** with **advanced dynamic role-based authorization** using **Node.js (Express) + PostgreSQL + JWT**.
+
+### Requirements:
+1. **User Roles**
+   - SuperAdmin: full system access.
+   - Admin: manage customers, vendors, subscriptions, and payments.
+   - Vendor: manage their own shop, products, orders, and staff.
+   - VendorStaff: roles like cashier, delivery, manager (customizable).
+   - Customer: browse, order, subscribe.
+   - DeliveryAgent: deliver orders.
+
+2. **Features**
+   - **Admin User Manager**
+     - Create, update, delete any user (Customer, Vendor, DeliveryAgent).
+     - Assign roles dynamically.
+     - Reset passwords.
+     - View platform analytics (number of vendors, customers, subscriptions).
+
+   - **Vendor User Manager**
+     - Vendor can create/manage staff accounts under their shop.
+     - Assign dynamic roles like cashier, delivery, store manager.
+     - Staff permissions controlled by role-based access rules.
+
+3. **Authorization**
+   - Use **JWT authentication** with role + permission claims.
+   - Create a **permissions table** in PostgreSQL where roles map to allowed actions (CRUD on resources).
+   - Middleware checks JWT + database permissions before allowing access.
+
+4. **APIs Needed**
+   - `POST /auth/register` → Register (Admin, Vendor, Customer, Staff)
+   - `POST /auth/login` → Login (return JWT with role + permissions)
+   - `POST /users` (Admin only) → Create user
+   - `GET /users` (Admin only) → List users
+   - `PUT /users/:id` (Admin) → Update user
+   - `DELETE /users/:id` (Admin) → Soft delete user
+   - `POST /vendor/staff` (Vendor only) → Add staff
+   - `GET /vendor/staff` (Vendor only) → List staff
+   - `PUT /vendor/staff/:id` → Update staff
+   - `DELETE /vendor/staff/:id` → Soft delete staff
+
+5. **Database Schema (PostgreSQL)**
+   - `users` (id, name, email, password, role, vendor_id [nullable], active)
+   - `roles` (id, name, description)
+   - `permissions` (id, action, resource)
+   - `role_permissions` (role_id, permission_id)
+   - `vendors` (id, name, owner_id)
+   - `staff` (id, user_id, vendor_id, role_id)
+
+6. **Security**
+   - Passwords hashed with bcrypt.
+   - JWT tokens signed with refresh + access tokens.
+   - Role-based + permission-based middleware.
+   - Vendors cannot manage other vendors or platform-wide users.
+
+---
+
+👉 Please generate a **Node.js (Express) project** with:  
+- PostgreSQL schema migration scripts,  
+- Authentication + Authorization middleware,  
+- Example seed data (Admin, Vendor, VendorStaff, Customer),  
+- Full REST API routes with controllers.  
