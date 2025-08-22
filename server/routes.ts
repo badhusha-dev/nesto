@@ -61,7 +61,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const vendor = await storage.createVendor(vendorData);
       
       // Update user role to vendor
-      await storage.upsertUser({ id: userId, role: 'vendor' });
+      const currentUser = await storage.getUser(userId);
+      if (currentUser) {
+        await storage.upsertUser({ ...currentUser, role: 'vendor' });
+      }
       
       res.json(vendor);
     } catch (error) {
@@ -259,7 +262,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Calculate totals
       let subtotal = 0;
-      const orderItemsData: Omit<InsertOrderItem, 'orderId'>[] = [];
+      const orderItemsData: InsertOrderItem[] = [];
       
       for (const item of items) {
         const product = await storage.getProduct(item.productId);
@@ -274,6 +277,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           productId: item.productId,
           quantity: item.quantity,
           price: product.price,
+          orderId: '', // Will be set in storage.createOrder
         });
       }
       

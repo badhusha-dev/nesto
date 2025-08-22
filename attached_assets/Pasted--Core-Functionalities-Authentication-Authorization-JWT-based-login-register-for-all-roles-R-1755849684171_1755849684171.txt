@@ -1,0 +1,152 @@
+🎯 Core Functionalities
+🔐 Authentication & Authorization
+
+JWT-based login/register for all roles
+
+Role-based access (dynamic: Admin, Vendor, Delivery, User)
+
+User management (Admin can manage Vendors, Delivery, and Users)
+
+Secure password hashing
+
+👨‍💼 Admin Features
+
+Manage all Users, Vendors, Delivery partners
+
+Approve/reject vendor registrations
+
+Manage promotions, ads, and premium listings
+
+Track subscription revenues
+
+Commission management (5–10%)
+
+Advanced analytics (sales, customer growth, vendor insights)
+
+Corporate/event order approvals
+
+🛍️ User (Customer) Features
+
+Register/Login
+
+Browse restaurants, shops, groceries
+
+Add to Cart & Checkout
+
+Order Tracking (real-time)
+
+Subscription Plans: Free, Standard, Premium, Family, Student
+
+Payment integration (Stripe or Razorpay in test mode)
+
+Loyalty points and gamification
+
+Multi-address support
+
+Order history
+
+🏪 Vendor Features
+
+Vendor Dashboard (React Web)
+
+Add/Edit/Delete Products or Menu items
+
+Order management (accept/reject, mark as ready)
+
+Analytics dashboard: Sales, top items, revenue trends
+
+Promotions & paid ads for premium listing
+
+Supply chain integration (buy raw materials at discount)
+
+Payout tracking
+
+🚚 Delivery Features
+
+Delivery Dashboard (React Native)
+
+Accept/reject assigned deliveries
+
+Live route tracking & delivery updates
+
+Earnings dashboard
+
+Delivery history & performance reports
+
+Availability toggle (Online/Offline)
+
+💰 Revenue Streams
+
+Subscriptions (Standard, Premium, Family, Student)
+
+Delivery Fees (for non-subscribers)
+
+Vendor Commissions (5–10%)
+
+Paid Promotions / Ads
+
+Cross-Selling (essentials, snacks)
+
+Supply Chain Partnerships
+
+📊 Analytics (for Admin & Vendors)
+
+Sales reports (daily/weekly/monthly)
+
+Top vendors/products
+
+Customer insights (active users, churn rate)
+
+Delivery efficiency reports
+
+Subscription revenue trends
+
+🌍 Future-Ready (Generate stubs)
+
+AI recommendations (personalized products/orders)
+
+Multi-language support (English + Local language)
+
+Event booking / catering module
+
+Integration with ride-hailing or parcel delivery services
+
+🎨 UI / UX Guidelines
+
+Clean, modern design
+
+Light theme + coral accent colors
+
+Card/Grid layout for products, vendors, and orders
+
+Use modals for add/edit forms
+
+Include data tables with search, filter, pagination
+
+Analytics with charts (Recharts)
+
+Mobile apps with tab navigation & push notifications
+
+🗄 Database Schema (PostgreSQL)
+
+Generate migrations for these core tables:
+
+users (id, name, email, phone, password, role [Admin/Vendor/User/Delivery], subscription_type, created_at)
+
+vendors (id, user_id, shop_name, address, status, commission_rate)
+
+products (id, vendor_id, name, description, price, stock, category)
+
+orders (id, user_id, vendor_id, total_amount, status [pending/confirmed/delivered], payment_status, created_at)
+
+order_items (id, order_id, product_id, quantity, price)
+
+deliveries (id, order_id, delivery_user_id, status [assigned/picked/delivered], location, earnings)
+
+payments (id, order_id, amount, status, method, created_at)
+
+subscriptions (id, user_id, plan_type, start_date, end_date, status)
+
+promotions (id, vendor_id, title, type, amount, start_date, end_date)
+
+analytics_events (id, event_type, metadata, created_at)
