@@ -1,0 +1,211 @@
+You are building an enterprise-grade, dynamic authorization system for a microservices platform.
+
+Project Name: Nesto AuthZ
+Goal: Implement advanced, dynamic role-based authorization that supports multi-tenant RBAC + ABAC with hot-reloadable policies, granular permissions, resource-scoped checks, and method-level security.
+
+==================================================
+High-Level Architecture
+==================================================
+- Services:
+  1) auth-service (JWT issuance/refresh, login, public keys, token introspection)
+  2) policy-service (roles, permissions, hierarchies, ABAC rules, resource policies, policy admin APIs, hot-reload broadcast)
+  3) api-gateway (Spring Cloud Gateway + JWT filter, tenant resolution)
+  4) order-service (sample protected resource service with method, endpoint, and resource-level checks)
+  5) (Optional) admin-ui (React) for managing roles, permissions, policies
+
+- Messaging:
+  - Kafka topic: policy-updates (broadcast cache bust/invalidate events)
+  - Alternative: RabbitMQ is fine; pick one and wire up
+
+- Storage:
+  - PostgreSQL + Flyway migrations
+  - Redis for token blacklist + policy cache (or Caffeine in-memory as fallback)
+
+- Security:
+  - Spring Boot 3.x, Spring Security 6, Method Security enabled
+  - JWT (RS256), JWKS endpoint exposed by auth-service
+  - Multi-tenant support (tenant_id on users, roles, and policies)
+  - Custom AuthorizationManager + PermissionEvaluator + SecurityExpressions
+
+==================================================
+Data Model (policy-service)
+==================================================
+Create Flyway migrations for:
+- tenants(id, name, created_at)
+- users(id, username, email, password_hash, tenant_id, status)
+- roles(id, name, description, tenant_id, is_system, parent_role_id NULLABLE for hierarchy)
+- permissions(id, key, description)           -- e.g. "ORDER.READ", "ORDER.UPDATE_STATUS", "ORDER.DELETE"
+- role_permissions(role_id, permission_id, constraint_json JSONB NULL) 
+  -- optional ABAC constraint at the role-permission edge (e.g., {"field":"order.vendorId","op":"EQUALS_PRINCIPAL","principalField":"vendorId"})
+- user_roles(user_id, role_id, tenant_id, scope_json JSONB) 
+  -- scope_json to contain ABAC scoping like {"outletIds":[1,2], "regions":["north"]}
+- resources(id, type, external_id, tenant_id) -- optional registry table for resource metadata
+- policies(id, name, type, predicate_json JSONB, effect ENUM('ALLOW','DENY'), priority INT, tenant_id, enabled BOOLEAN)
+  -- ABAC-like policies using JSON logic (e.g., {"and":[{"==":[{"var":"resource.type"},"ORDER"]},{"==":[{"var":"principal.vendorId"},{"var":"resource.vendorId"}]}]})
+- feature_flags(id, key, enabled, tenant_id)
+- api_keys(id, key_hash, tenant_id, scopes_json JSONB, active BOOLEAN)
+
+Seed data:
+- Roles: TENANT_ADMIN, VENDOR_ADMIN, VENDOR_STAFF, RIDER, CUSTOMER, SUPPORT
+- Permissions: ORDER.READ, ORDER.CREATE, ORDER.UPDATE_STATUS, ORDER.CANCEL, ORDER.DELETE, USER.MANAGE, POLICY.MANAGE
+- Example policies:
+  1) Allow VENDOR_* to READ orders where resource.vendorId == principal.vendorId
+  2) Allow RIDER to UPDATE_STATUS only when order.assignedRiderId == principal.userId
+  3) Deny DELETE unless TENANT_ADMIN
+  4) CUSTOMER can READ_OWN orders where resource.customerId == principal.userId
+  5) SUPPORT can READ across tenant but cannot UPDATE/DELETE
+
+==================================================
+JWT & Token Strategy (auth-service)
+==================================================
+- Issue RS256 JWT with claims:
+  sub, tenantId, roles[], scopes[], permissionsHash (policy version), vendorId?, userType, iat, exp, jti
+- JWKS endpoint: /.well-known/jwks.json
+- Refresh tokens (rotating), revoke via Redis blacklist (store jti)
+- Introspection endpoint for internal use (checks blacklist + signature + exp)
+- Include short TTL access tokens (e.g., 15m) + long TTL refresh (e.g., 7d)
+- Admin endpoints to create users, assign roles, set vendorId/userType
+
+==================================================
+Gateway & Propagation (api-gateway)
+==================================================
+- Validate JWT at gateway
+- Enrich request with X-Tenant-Id and principal headers (userId, roles)
+- Propagate Authorization header downstream
+- If token invalid -> 401; if tenant mismatch -> 403
+
+==================================================
+Authorization Core (order-service and shared lib)
+==================================================
+Create a shared `authz-spring-starter` module used by resource services:
+- Auto-configure:
+  - MethodSecurity (@EnableMethodSecurity)
+  - Custom PermissionEvaluator with signature: hasPermission(Object target, String permission)
+  - Bean: PolicyClient (REST client to policy-service with caching)
+  - Bean: PolicyCache (Redis or Caffeine)
+  - Bean: PolicyEnforcer (evaluates RBAC + ABAC JSON logic)
+  - Bean: AuthorizationManager for web layer (antMatcher & endpoint-level)
+  - Security annotations:
+      @RequirePermission("ORDER.READ")
+      @RequirePolicy("order.read.own")  // maps to policies table
+- Support SpEL helpers:
+    @PreAuthorize("hasPerm('ORDER.READ') and #order.tenantId == principal.tenantId")
+    @PreAuthorize("hasScope('orders:write') and @policyEnforcer.allow(#order, 'ORDER.UPDATE_STATUS')")
+- Resource resolver:
+  - Load target resource by ID (e.g., Order) before evaluation
+  - Provide principal attributes (userId, roles, vendorId, tenantId, scopes, custom attrs)
+- Fallback:
+  - If policies unavailable (cache miss + network fail), fail closed (deny) except for system roles
+- Hot reload:
+  - Subscribe to Kafka "policy-updates" to invalidate cache by tenant
+
+==================================================
+Order Service (example protected resource)
+==================================================
+- Entity: Order(id, tenantId, vendorId, customerId, assignedRiderId, status, total)
+- REST:
+  GET   /orders             -> requires ORDER.READ (list is filtered by ABAC constraints)
+  GET   /orders/{id}        -> requires ORDER.READ + ABAC (own, vendor, rider)
+  POST  /orders             -> requires ORDER.CREATE (customer/vendor/admin)
+  PATCH /orders/{id}/status -> requires ORDER.UPDATE_STATUS + ABAC rider/vendor/admin
+  DELETE /orders/{id}       -> requires ORDER.DELETE (TENANT_ADMIN only)
+- Add method-level @PreAuthorize and custom @RequirePermission usage
+- Add Query filters so list endpoints auto-apply ABAC constraints (SQL WHERE tenantId=? AND (customerId=? OR vendorId=?...) derived from policy)
+- Unit tests covering:
+  - Customer reads own order allowed, others denied
+  - Rider updates only assigned order
+  - Vendor staff reads only vendor’s orders
+  - Admin can delete
+
+==================================================
+Policy Service APIs
+==================================================
+- GET /roles, POST /roles
+- GET /permissions, POST /permissions
+- POST /roles/{id}/permissions (attach with optional constraint_json)
+- POST /users/{id}/roles (with scope_json)
+- GET/POST /policies (JSON logic, priority, ALLOW/DENY)
+- POST /policies/publish (push version + Kafka invalidate)
+- GET /policy/version (returns hash/version for JWT embedding)
+- GET /effective/permissions?userId=...&tenantId=...  (resolved + ABAC summary)
+- Security on policy endpoints: require POLICY.MANAGE and TENANT_ADMIN
+
+==================================================
+Implementation Details
+==================================================
+- Use Spring Boot 3.x, Java 17+, Gradle (multi-module)
+- Modules:
+  /auth-service
+  /policy-service
+  /api-gateway
+  /order-service
+  /authz-spring-starter   (shared lib)
+  /common-model           (DTOs, error, constants)
+  /docker
+- Add Dockerfiles + docker-compose.yml for Postgres, Redis, Kafka, services
+- Flyway migrations for each service schema
+- MapStruct for DTO mapping
+- Testcontainers for integration tests
+- OpenAPI (springdoc) for each service
+- Sample Postman collection exported to /postman/Nesto-AuthZ.postman_collection.json
+
+==================================================
+Security Config Samples (generate real code)
+==================================================
+1) Method-level:
+   @PreAuthorize("hasPerm('ORDER.READ') and @policyEnforcer.allow(#id, 'ORDER.READ')")
+   public OrderDTO getOrder(UUID id) { ... }
+
+2) Web layer:
+   http.securityMatcher("/orders/**")
+       .authorizeHttpRequests(reg -> reg
+         .requestMatchers(HttpMethod.DELETE, "/orders/**").access(authzManager.requireRole('TENANT_ADMIN'))
+         .requestMatchers(HttpMethod.GET, "/orders/**").access(authzManager.requirePermission('ORDER.READ'))
+         .anyRequest().authenticated()
+       );
+
+3) Custom PermissionEvaluator:
+   - Resolve principal + resource
+   - Compute effective permissions = RBAC (roles -> permissions) + ABAC constraints + global policies
+   - Evaluate JSON logic with a safe evaluator (jackson + minimal interpreter)
+
+==================================================
+Admin UI (optional but generate scaffold)
+==================================================
+- React (Vite, TS), shadcn/ui:
+  - Manage Roles, Permissions
+  - Assign Roles to Users with scopes
+  - Create & test Policies (JSON editor + live evaluator against sample payload)
+  - Publish policies (triggers Kafka invalidate)
+  - Show Effective Permissions for a given user
+
+==================================================
+Dev Ex & Docs
+==================================================
+- README with:
+  - How to run docker-compose
+  - Default admin credentials
+  - Curl examples:
+    # Login
+    curl -X POST /auth/login -d '{"username":"admin","password":"..."}'
+    # Call protected API
+    curl -H "Authorization: Bearer <token>" /orders/123
+
+- Provide:
+  - Example seed users (tenant admin, vendor admin, rider, customer)
+  - Example orders spread across tenants, vendors, riders
+  - Unit + integration tests (Authz)
+  - Scripts to rotate keys and republish JWKS
+
+==================================================
+Deliverables
+==================================================
+1) Fully working code for all modules
+2) Flyway migrations + seed data
+3) Dockerfiles + docker-compose.yml
+4) OpenAPI docs
+5) Postman collection
+6) Comprehensive tests demonstrating RBAC + ABAC + policy hot-reload
+7) README with clear run/test instructions
+
+Please generate the complete repository with the above structure and production-ready starter implementations.
